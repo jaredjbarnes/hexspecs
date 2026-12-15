@@ -1,0 +1,10 @@
+# Shared kernel: value types used by more than one system.
+
+scalar CustomerId "Opaque customer identifier (UUID)"
+scalar InvoiceId "Opaque invoice identifier (UUID)"
+scalar EmailAddress "RFC 5322 address"
+
+data Money "An amount in a single currency" {
+  amount: Integer "minor units, e.g. cents"
+  currency: Text "ISO 4217 code"
+}

@@ -1,0 +1,109 @@
+# Example spec: a small billing domain.
+
+import { Money, CustomerId, InvoiceId, EmailAddress } from "./shared.hex"
+import { Stripe } from "./stripe.hex"
+import { Email } from "./email.hex"
+import { Ledger } from "./ledger.hex"
+
+actor User "A person paying for a subscription"
+
+system Billing "Owns invoices and payment attempts" {
+  data Invoice "A request for payment" {
+    id: InvoiceId
+    customer: CustomerId
+    lines: list<LineItem>
+    status: InvoiceStatus
+    total: Money "sum of lines, never negative"
+  }
+
+  data LineItem {
+    description: Text
+    amount: Money
+  }
+
+  data ChargeResult {
+    succeeded: Boolean
+    declineReason: Text? "present when the charge failed"
+  }
+
+  data ReconcileReport {
+    mismatches: list<InvoiceId>
+  }
+
+  enum InvoiceStatus { draft, issued, paid, void }
+
+  port inbound Api "Commands from the web app" {
+    method issueInvoice(customer: CustomerId, lines: list<LineItem>) -> Invoice
+      requires "customer exists and is active"
+      requires "lines is not empty"
+      ensures "invoice.status is issued"
+      emits InvoiceIssued
+      fails CustomerNotFound, EmptyInvoice
+
+    method payInvoice(id: InvoiceId) -> Invoice "Charge the customer for an issued invoice"
+      requires "invoice.status is issued"
+      ensures "invoice.status is paid when the charge succeeds"
+      emits InvoicePaid, PaymentFailed
+      fails InvoiceNotFound, AlreadyPaid
+
+    method voidInvoice(id: InvoiceId) -> Invoice
+      requires "no payments recorded"
+      ensures "invoice.status is void"
+  }
+
+  port outbound Payments "Charges cards through a payment provider" {
+    method charge(customer: CustomerId, amount: Money) -> ChargeResult
+  }
+
+  port outbound Notifications "Broadcasts billing facts to other systems" publishes InvoiceIssued, InvoicePaid
+
+  signal openInvoices: list<Invoice> "invoices awaiting payment"
+  derived outstandingTotal: Money from openInvoices "sum of open invoice totals"
+
+  event InvoiceIssued "An invoice was issued to a customer" { invoice: Invoice }
+  async event InvoicePaid parallel "Subscribers may await fulfilment" { invoice: Invoice }
+  event PaymentFailed { invoice: Invoice  reason: Text }
+
+  runner nightlyReconcile: ReconcileReport "Compare ledger to provider" on schedule "daily 02:00 UTC"
+}
+
+connect Billing.Payments -> Stripe.Charges
+connect Billing.Notifications ~> Email.Inbox
+
+sequence "Pay an invoice" {
+  User -> Billing.payInvoice(id)
+  Billing -> Stripe.createCharge(customer, amount)
+  alt "charge succeeds" {
+    Stripe --> Billing: ChargeResult
+    Billing ~> InvoicePaid
+    note "Email listens for InvoicePaid and sends a receipt"
+  } else "card declined" {
+    Billing ~> PaymentFailed
+  }
+  Billing --> User: Invoice
+}
+
+behavior Billing.payInvoice "How a payment attempt runs" {
+  step "load the invoice by id"
+  if "invoice is not found" { fail InvoiceNotFound }
+  if "invoice is already paid" { fail AlreadyPaid }
+  call Payments.charge "charge the invoice total"
+  if "charge succeeded" {
+    step "mark invoice paid"
+    emit InvoicePaid
+  } else {
+    emit PaymentFailed "include the provider's decline reason"
+  }
+  return "the updated invoice"
+}
+
+machine InvoiceLifecycle for Billing.Invoice.status "Lifecycle of an invoice" {
+  initial draft
+  state issued "visible to the customer, awaiting payment"
+  draft -> issued on issueInvoice
+  issued -> paid on InvoicePaid
+  issued -> void on voidInvoice when "no payments recorded"
+  final paid, void
+}
+
+connect Billing.Notifications ~> Ledger.Postings

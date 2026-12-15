@@ -1,0 +1,11 @@
+{
+  "name": "@hexspec/lang",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "dependencies": {
+    "clarity-pattern-parser": "^11.8.1"
+  }
+}

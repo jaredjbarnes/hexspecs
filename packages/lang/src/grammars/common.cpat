@@ -1,0 +1,32 @@
+# ─── Hexspec: shared lexical patterns ───────────────────────
+# Whitespace includes `#` line comments so every grammar can skip them.
+ws = /(?:[ \t\r\n]+|#[^\r\n]*)+/
+
+identifier     = /[A-Za-z_][A-Za-z0-9_]*/
+qualified-name = /[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/
+
+# Prose is the heart of a spec: descriptions, contracts, conditions.
+prose = /"(?:[^"\\]|\\.)*"/
+
+comma     = ws? + "," + ws?
+name-list = (qualified-name, comma trim)+
+
+# ─── Types ──────────────────────────────────────────────────
+open-angle   = "<"
+close-angle  = ">"
+optional-mark = "?"
+type-args    = open-angle + ws? + (type, comma trim)+ + ws? + close-angle
+# `ref T`: stored as an id that points to a T, rather than containing one.
+ref-mark     = "ref" + ws
+type         = ref-mark? + qualified-name + type-args? + optional-mark?
+
+# ─── Fields (data records, event payloads, parameters) ──────
+colon       = ws? + ":" + ws?
+# `key id: T`: the field that identifies a record (what a `ref` points at).
+key-mark    = "key" + ws
+field       = key-mark? + identifier + colon + type + field-note?
+field-note  = ws + prose
+open-brace  = "{"
+close-brace = "}"
+fields      = (field, ws trim)+
+field-block = open-brace + ws? + fields? + ws? + close-brace

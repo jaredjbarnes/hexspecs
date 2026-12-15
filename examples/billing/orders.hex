@@ -1,0 +1,89 @@
+# Orders is an orchestrator: too complex to be one system, so it owns three
+# smaller ones and wires them together. Outside systems only see Orders' ports.
+
+import { CustomerId, Money } from "./shared.hex"
+import { Billing } from "./billing.hex"
+
+system Orders "Takes an order from cart to shipment" {
+  data OrderRef "Shared by the systems inside Orders" {
+    id: Text
+    customer: CustomerId
+  }
+
+  port inbound Api "Storefront commands" {
+    method addItem(customer: CustomerId, sku: Text, quantity: Integer) -> OrderRef
+    method checkout(order: OrderRef) -> Checkout.Receipt
+      fails Checkout.CartEmpty
+  }
+
+  port outbound Invoicing "Asks billing to invoice the order" {
+    method issueInvoice(customer: CustomerId, lines: list<Billing.LineItem>) -> Billing.Invoice
+  }
+
+  port outbound Events "Order facts for the rest of the company" publishes Fulfillment.OrderShipped
+
+  system Cart "Holds items until checkout" {
+    data CartItem {
+      sku: Text
+      quantity: Integer
+      price: Money
+    }
+    port inbound Commands {
+      method addItem(customer: CustomerId, sku: Text, quantity: Integer) -> OrderRef
+        requires "quantity is positive"
+      method take(order: OrderRef) -> list<CartItem>
+        ensures "the cart is empty afterwards"
+    }
+    signal items: list<CartItem> "what each open cart holds"
+  }
+
+  system Checkout "Turns a cart into a paid order" {
+    data Receipt {
+      order: OrderRef
+      total: Money
+    }
+    port inbound Api {
+      method checkout(order: OrderRef) -> Receipt
+        requires "the cart has at least one item"
+        emits OrderPlaced
+        fails CartEmpty
+    }
+    port outbound Items {
+      method take(order: OrderRef) -> list<Cart.CartItem>
+    }
+    port outbound Invoicing {
+      method issueInvoice(customer: CustomerId, lines: list<Billing.LineItem>) -> Billing.Invoice
+    }
+    port outbound Placed "Tells fulfillment to ship" publishes OrderPlaced
+    data CartEmpty "Raised when checking out an empty cart" {
+      order: OrderRef
+    }
+    event OrderPlaced { order: OrderRef  total: Money }
+  }
+
+  system Fulfillment "Picks, packs and ships" {
+    port inbound Orders subscribes Checkout.OrderPlaced
+    port outbound Shipped publishes OrderShipped
+    method ship(order: OrderRef) on Checkout.OrderPlaced
+      emits OrderShipped
+    event OrderShipped { order: OrderRef  tracking: Text }
+  }
+
+  # Wiring inside the orchestrator: its own ports delegate to children.
+  connect Api -> Cart.Commands
+  connect Api -> Checkout.Api
+  connect Checkout.Items -> Cart.Commands
+  connect Checkout.Invoicing -> Invoicing
+  connect Checkout.Placed ~> Fulfillment.Orders
+  connect Fulfillment.Shipped ~> Events
+}
+
+connect Orders.Invoicing -> Billing.Api
+
+behavior Orders.Checkout.checkout "What checkout does" {
+  call Checkout.Items.take "collect the cart's items"
+  if "no items" { fail CartEmpty }
+  call Checkout.Invoicing.issueInvoice
+  emit OrderPlaced
+  return "the receipt"
+}

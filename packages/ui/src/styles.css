@@ -1,0 +1,462 @@
+/* Hexspec canvas & diagram styles. Colors read the @j13b/ui surface
+   vocabulary (--material, --on-material, --action) so both themes work. */
+
+:root {
+  --hx-data: #e0a63a;
+  --hx-method: #4f8fe8;
+  --hx-signal: #2fb5a5;
+  --hx-event: #a070e0;
+  --hx-runner: #58b85c;
+  --hx-machine: #e0607e;
+  --hx-inbound: #3fb68b;
+  --hx-outbound: #e8964f;
+  --hx-mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+}
+
+html, body, #root { height: 100%; margin: 0; }
+.app { height: 100vh; }
+.brand { white-space: nowrap; }
+.centered { margin: auto; opacity: 0.7; }
+.main-area { position: relative; min-width: 0; }
+code { font-family: var(--hx-mono); font-size: 0.92em; }
+
+/* ─── Canvas ───────────────────────────────────────────────── */
+.hex-canvas { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.hex-canvas:active { cursor: grabbing; }
+.hex-canvas svg { display: block; }
+.hex-canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; pointer-events: none; }
+
+.system-hex {
+  fill: color-mix(in srgb, var(--on-material) 6%, var(--material));
+  stroke: color-mix(in srgb, var(--on-material) 35%, transparent);
+  stroke-width: 2;
+  cursor: pointer;
+}
+.system.is-external .system-hex { stroke-dasharray: 8 6; fill: color-mix(in srgb, var(--on-material) 3%, var(--material)); }
+.system.is-selected .system-hex { stroke: var(--action); stroke-width: 3.5; }
+.system.is-dragging { opacity: 0.75; }
+.system-name { fill: var(--on-material); font-weight: 600; font-size: 17px; pointer-events: none; }
+.system-tag { fill: var(--on-material); opacity: 0.55; font-size: 12px; font-style: italic; pointer-events: none; }
+.drop-target { fill: none; stroke: var(--action); stroke-dasharray: 4 6; opacity: 0.6; }
+
+.cell { stroke: color-mix(in srgb, var(--material) 60%, transparent); stroke-width: 1; cursor: pointer; }
+.cell-empty { fill: color-mix(in srgb, var(--on-material) 4%, transparent); stroke: color-mix(in srgb, var(--on-material) 10%, transparent); }
+.cell-data, .cell-enum, .cell-scalar { fill: color-mix(in srgb, var(--hx-data) 75%, var(--material)); }
+.cell-enum { fill: color-mix(in srgb, var(--hx-data) 55%, var(--material)); }
+.cell-scalar { fill: color-mix(in srgb, var(--hx-data) 38%, var(--material)); }
+.cell-method { fill: color-mix(in srgb, var(--hx-method) 75%, var(--material)); }
+.cell-signal { fill: color-mix(in srgb, var(--hx-signal) 75%, var(--material)); }
+.cell-derived { fill: color-mix(in srgb, var(--hx-signal) 50%, var(--material)); }
+.cell-event { fill: color-mix(in srgb, var(--hx-event) 75%, var(--material)); }
+.cell-async-event { fill: color-mix(in srgb, var(--hx-event) 52%, var(--material)); }
+.cell-runner { fill: color-mix(in srgb, var(--hx-runner) 75%, var(--material)); }
+.cell-machine { fill: color-mix(in srgb, var(--hx-machine) 75%, var(--material)); }
+.cell-group:hover .cell { filter: brightness(1.15); }
+.cell-group.is-selected .cell { stroke: var(--on-material); stroke-width: 2.5; }
+.cell-glyph, .cell-label { fill: #fff; pointer-events: none; font-weight: 600; }
+.cell-label { font-weight: 500; font-family: var(--hx-mono); }
+
+.port { cursor: pointer; }
+.port-hex { stroke: var(--material); stroke-width: 2; }
+.port-inbound .port-hex { fill: var(--hx-inbound); }
+.port-outbound .port-hex { fill: var(--hx-outbound); }
+.port.is-selected .port-hex { stroke: var(--on-material); stroke-width: 3; }
+.port-label { fill: var(--on-material); font-size: 12px; font-family: var(--hx-mono); }
+
+.actor { cursor: pointer; }
+.actor-circle { fill: color-mix(in srgb, var(--on-material) 6%, var(--material)); stroke: color-mix(in srgb, var(--on-material) 35%, transparent); stroke-width: 2; }
+.actor.is-selected .actor-circle { stroke: var(--action); stroke-width: 3.5; }
+.actor-glyph { fill: none; stroke: var(--on-material); stroke-width: 2; opacity: 0.7; pointer-events: none; }
+
+.edge { fill: none; stroke: color-mix(in srgb, var(--on-material) 45%, transparent); stroke-width: 2; }
+.edge-event { stroke: var(--hx-event); stroke-dasharray: 7 5; animation: hx-flow 1.2s linear infinite; }
+.edge-actor { stroke-dasharray: 2 5; }
+.edge.is-related { stroke-width: 3.5; stroke: var(--action); }
+.edge-event.is-related { stroke: var(--hx-event); }
+.edge-arrow { fill: color-mix(in srgb, var(--on-material) 60%, transparent); }
+.edge-open { fill: none; stroke: color-mix(in srgb, var(--on-material) 60%, transparent); stroke-width: 1.5; }
+@keyframes hx-flow { to { stroke-dashoffset: -24; } }
+
+.hex-legend {
+  position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 240px); flex-wrap: wrap; display: flex; gap: 6px 12px; padding: 6px 10px; border-radius: 8px;
+  background: color-mix(in srgb, var(--material) 85%, transparent); font-size: 12px; pointer-events: none;
+}
+.hex-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+
+/* ─── Detail panel ─────────────────────────────────────────── */
+.detail-panel { min-width: 0; }
+.member-card { border-left: 4px solid transparent; }
+.member-data, .member-enum, .member-scalar { border-left-color: var(--hx-data); }
+.member-method { border-left-color: var(--hx-method); }
+.member-signal, .member-derived { border-left-color: var(--hx-signal); }
+.member-event, .member-async-event { border-left-color: var(--hx-event); }
+.member-runner { border-left-color: var(--hx-runner); }
+.port-card.port-inbound { border-left-color: var(--hx-inbound); }
+.port-card.port-outbound { border-left-color: var(--hx-outbound); }
+.member-name { font-weight: 600; }
+.signature { font-weight: 600; word-break: break-word; }
+.type { opacity: 0.75; font-weight: 400; }
+.kv { display: flex; flex-direction: column; gap: 6px; }
+.kv-row { display: flex; flex-direction: column; gap: 1px; }
+.contract { margin: 0; padding-left: 18px; }
+.contract li { margin: 2px 0; }
+.link { cursor: pointer; }
+.link:hover { text-decoration: underline; }
+.empty { opacity: 0.6; }
+
+/* ─── Source pane ──────────────────────────────────────────── */
+.spec-editor { flex: 1; width: 100%; align-self: stretch; min-height: 0; overflow: hidden; }
+.diagnostics { max-height: 30%; overflow: auto; border-top: 1px solid color-mix(in srgb, var(--on-material) 15%, transparent); }
+.diagnostic {
+  display: block; width: 100%; text-align: left; border: none; background: none; color: var(--on-material);
+  padding: 6px 12px; font-size: 12px; cursor: pointer; font-family: inherit;
+}
+.diagnostic:hover { background: color-mix(in srgb, var(--on-material) 8%, transparent); }
+.diagnostic.error { border-left: 3px solid #e5484d; }
+.diagnostic.warning { border-left: 3px solid #e8a33d; }
+.diagnostic.ok { opacity: 0.6; cursor: default; }
+.diagnostic-pos { font-family: var(--hx-mono); opacity: 0.6; margin-right: 8px; }
+
+/* ─── Diagrams ─────────────────────────────────────────────── */
+.diagram-area { min-height: 0; }
+.diagram-list { border-right: 1px solid color-mix(in srgb, var(--on-material) 12%, transparent); overflow-y: auto; flex: 0 0 240px; }
+.diagram-scroll { flex: 1; overflow: auto; padding: 24px; min-height: 0; height: 100%; box-sizing: border-box; }
+.diagram text { fill: var(--on-material); font-size: 13px; }
+.lifeline line { stroke: color-mix(in srgb, var(--on-material) 30%, transparent); stroke-dasharray: 4 4; }
+.lifeline rect { fill: color-mix(in srgb, var(--on-material) 8%, var(--material)); stroke: color-mix(in srgb, var(--on-material) 35%, transparent); }
+.lifeline text { font-weight: 600; }
+.seq-msg line, .seq-msg path { stroke: var(--on-material); stroke-width: 1.5; }
+.seq-return line { stroke-dasharray: 5 4; opacity: 0.75; }
+.seq-broadcast line { stroke: var(--hx-event); stroke-dasharray: 6 4; }
+.seq-broadcast circle { fill: var(--hx-event); }
+.seq-broadcast text { fill: var(--hx-event); font-family: var(--hx-mono); }
+.seq-call text { font-family: var(--hx-mono); }
+.seq-frame rect { fill: color-mix(in srgb, var(--on-material) 3%, transparent); stroke: color-mix(in srgb, var(--on-material) 30%, transparent); }
+.seq-frame-tab { fill: none; stroke: color-mix(in srgb, var(--on-material) 30%, transparent); }
+.seq-frame-tag { font-weight: 700; font-size: 12px; }
+.seq-frame-label { font-style: italic; font-size: 12px; opacity: 0.8; }
+.seq-divider { stroke: color-mix(in srgb, var(--on-material) 30%, transparent); stroke-dasharray: 6 4; }
+.seq-note rect { fill: color-mix(in srgb, var(--hx-data) 18%, var(--material)); stroke: color-mix(in srgb, var(--hx-data) 50%, transparent); }
+.seq-note text { font-style: italic; }
+
+.flow-node rect, .flow-node path, .flow-node line { fill: color-mix(in srgb, var(--on-material) 6%, var(--material)); stroke: color-mix(in srgb, var(--on-material) 40%, transparent); stroke-width: 1.5; }
+.flow-start rect { fill: color-mix(in srgb, var(--hx-method) 30%, var(--material)); stroke: var(--hx-method); }
+.flow-call rect, .flow-call line { stroke: var(--hx-outbound); }
+.flow-emit path { fill: color-mix(in srgb, var(--hx-event) 22%, var(--material)); stroke: var(--hx-event); }
+.flow-fail rect { fill: color-mix(in srgb, #e5484d 20%, var(--material)); stroke: #e5484d; }
+.flow-return rect { fill: color-mix(in srgb, var(--hx-runner) 22%, var(--material)); stroke: var(--hx-runner); }
+.flow-if { fill: color-mix(in srgb, var(--hx-data) 18%, var(--material)); stroke: var(--hx-data); stroke-width: 1.5; }
+.flow-link { fill: none; stroke: color-mix(in srgb, var(--on-material) 55%, transparent); stroke-width: 1.5; }
+.flow-branch { font-size: 12px !important; opacity: 0.7; }
+.flow-sub { font-size: 11.5px !important; opacity: 0.7; font-style: italic; }
+.flow-loop rect { fill: none; stroke: color-mix(in srgb, var(--on-material) 30%, transparent); stroke-dasharray: 6 4; }
+
+.sm-state rect { fill: color-mix(in srgb, var(--hx-machine) 18%, var(--material)); stroke: var(--hx-machine); stroke-width: 1.5; }
+.sm-state .sm-final-ring { fill: none; }
+.sm-state text { font-weight: 600; }
+.sm-transition path { stroke: color-mix(in srgb, var(--on-material) 55%, transparent); stroke-width: 1.5; }
+.sm-transition text, .seq-msg text { font-size: 12px; font-family: var(--hx-mono); paint-order: stroke; stroke: var(--material); stroke-width: 4px; stroke-linejoin: round; }
+.sm-initial circle { fill: var(--on-material); }
+.sm-initial line { stroke: var(--on-material); stroke-width: 1.5; }
+
+/* Data / enum tables in the detail panel */
+.type-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.type-table th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.65; padding: 4px 6px; border-bottom: 1px solid color-mix(in srgb, var(--on-material) 20%, transparent); }
+.type-table td { padding: 5px 6px; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--on-material) 8%, transparent); }
+.type-table tr:last-child td { border-bottom: none; }
+.type-table td.req { text-align: center; color: var(--hx-inbound); }
+.type-table td:last-child { opacity: 0.8; }
+.type-link { font: inherit; background: none; border: none; padding: 0; cursor: pointer; color: var(--hx-data); text-decoration: underline dotted; text-underline-offset: 3px; }
+.type-link.member-enum { color: var(--hx-machine); }
+.type-link.member-scalar { color: var(--hx-signal); }
+.type-link:hover { text-decoration-style: solid; }
+
+/* ─── Drill-down map ─────────────────────────────────────── */
+:root { --hx-system: #8a94b8; }
+.cell-system { fill: color-mix(in srgb, var(--hx-system) 55%, var(--material)); stroke: color-mix(in srgb, var(--on-material) 45%, transparent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.cell-group.is-subsystem { cursor: zoom-in; }
+
+.compact { cursor: zoom-in; }
+.compact-hex { fill: color-mix(in srgb, var(--on-material) 7%, var(--material)); stroke: color-mix(in srgb, var(--on-material) 38%, transparent); stroke-width: 2; transition: filter 120ms; }
+.compact:hover .compact-hex { stroke: var(--action); filter: brightness(1.12); }
+.compact.is-external .compact-hex { stroke-dasharray: 8 6; }
+.compact-inner { fill: none; stroke: color-mix(in srgb, var(--hx-system) 70%, transparent); stroke-width: 1.5; stroke-dasharray: 3 4; pointer-events: none; }
+.compact-name { fill: var(--on-material); font-weight: 650; pointer-events: none; }
+.compact-summary { fill: var(--on-material); opacity: 0.55; font-size: 11.5px; pointer-events: none; }
+.compact.is-neighbor { opacity: 0.85; }
+.compact.is-neighbor .compact-hex { fill: color-mix(in srgb, var(--on-material) 4%, var(--material)); }
+.compact.is-dragging { opacity: 0.7; }
+
+.hex-breadcrumb {
+  display: flex; align-items: center; gap: 2px; flex-wrap: wrap;
+  padding: 4px 6px; border-radius: 10px; font-size: 13px;
+  background: color-mix(in srgb, var(--material) 88%, transparent); border: 1px solid color-mix(in srgb, var(--on-material) 15%, transparent);
+  backdrop-filter: blur(6px);
+}
+.hex-breadcrumb button { font: inherit; background: none; border: none; color: var(--on-material); cursor: pointer; padding: 4px 8px; border-radius: 6px; }
+.hex-breadcrumb button:hover { background: color-mix(in srgb, var(--on-material) 10%, transparent); }
+.hex-breadcrumb .crumb-up { font-weight: 600; color: var(--action); margin-right: 4px; }
+.hex-breadcrumb .crumb.is-current { font-weight: 650; padding: 4px 8px; }
+.hex-breadcrumb .crumb-sep { opacity: 0.4; }
+.hex-hint { position: absolute; left: 14px; bottom: 12px; font-size: 12px; opacity: 0.55; pointer-events: none; }
+
+/* ─── Resizable side panels ─────────────────────────────── */
+.splitter {
+  flex: 0 0 6px; align-self: stretch; cursor: col-resize; position: relative; z-index: 5; margin: 0 -3px;
+  touch-action: none; outline: none;
+}
+.splitter::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 2px; width: 2px; border-radius: 2px;
+  background: transparent; transition: background 120ms;
+}
+.splitter:hover::after, .splitter:focus-visible::after, body.is-resizing .splitter::after { background: var(--action); }
+body.is-resizing { cursor: col-resize; user-select: none; }
+body.is-resizing iframe, body.is-resizing .hex-canvas { pointer-events: none; }
+
+/* ─── Focus honeycomb: rim cells, labels, zoom, tooltip ─────── */
+.cell-port-inbound { fill: var(--hx-inbound); }
+.cell-port-outbound { fill: var(--hx-outbound); }
+.cell-system { fill: color-mix(in srgb, var(--hx-system, #7f9cf5) 45%, var(--material)); }
+.cell-empty { cursor: default; }
+.cell-text { fill: #fff; pointer-events: none; }
+.cell-text.is-dark { fill: #0e1320; }
+.cell-text .cell-name { font-family: var(--hx-mono); font-weight: 600; }
+.cell-text .cell-glyph-small { font-weight: 700; opacity: 0.9; }
+.hex-tooltip {
+  position: absolute; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap; z-index: 5;
+  padding: 4px 8px; border-radius: 6px; font-size: 12px; font-family: var(--hx-mono);
+  background: var(--on-material); color: var(--material); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.hex-zoom {
+  position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; font-size: 12px;
+  background: color-mix(in srgb, var(--material) 88%, transparent); border: 1px solid color-mix(in srgb, var(--on-material) 15%, transparent);
+}
+.hex-zoom button { font: inherit; min-width: 28px; height: 26px; border: none; border-radius: 6px; background: none; color: var(--on-material); cursor: pointer; }
+.hex-zoom button:hover { background: color-mix(in srgb, var(--on-material) 10%, transparent); }
+.hex-zoom span { min-width: 42px; text-align: center; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.crumb-step { display: inline-flex; align-items: center; gap: 2px; }
+
+/* ─── Flow level (a member's diagrams) ───────────────────────── */
+.flow-level { position: relative; flex: 1; width: 100%; min-height: 0; height: 100%; display: flex; flex-direction: column; }
+.flow-tabs { display: flex; gap: 4px; flex-wrap: wrap; padding: 14px 16px 8px; }
+.flow-tabs button {
+  font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; cursor: pointer; color: var(--on-material);
+  background: color-mix(in srgb, var(--on-material) 6%, transparent); border: 1px solid color-mix(in srgb, var(--on-material) 14%, transparent);
+}
+.flow-tabs button.is-active { background: var(--action); color: var(--on-action, #fff); border-color: transparent; }
+.flow-stage { flex: 1; overflow: auto; padding: 16px 24px 56px; min-height: 0; display: flex; justify-content: center; align-items: flex-start; }
+.is-link { cursor: pointer; }
+.flow-node.is-link:hover rect, .flow-node.is-link:hover path { filter: brightness(1.2); stroke-width: 2.5; }
+.lifeline.is-link:hover rect { stroke-width: 2.5; }
+.fan-node rect { fill: color-mix(in srgb, var(--hx-method) 22%, var(--material)); stroke: var(--hx-method); stroke-width: 1.5; }
+.fan-node:hover rect { stroke-width: 2.5; }
+.fan-node text { fill: var(--on-material); font-family: var(--hx-mono); font-size: 12.5px; }
+.fan-event path { fill: color-mix(in srgb, var(--hx-event) 28%, var(--material)); stroke: var(--hx-event); stroke-width: 1.5; }
+.fan-event text { fill: var(--on-material); font-family: var(--hx-mono); font-size: 13px; font-weight: 600; }
+.flow-link.event { stroke: var(--hx-event); stroke-dasharray: 6 4; }
+
+/* ─── Claude Design palette (dark theme) ─────────────────────
+   Matches the "Hexspec drill-down UX" canvas: deep navy page, periwinkle
+   accent, hexes drawn as a coloured rim around a dark fill. Unlayered, so
+   it overrides the midnight theme's tokens. */
+:root {
+  --hx-system: #8a94c8;
+  --hx-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --midnight-bg-base: #0e1320;
+  --midnight-bg-elevated: #11172a;
+  --midnight-bg-floating: #161d31;
+  --midnight-bg-recessed: #0c1120;
+  --midnight-text: #e6ebf5;
+  --midnight-text-muted: #8a96b3;
+  --midnight-text-on-accent: #0e1320;
+  --midnight-accent: #8fb0ff;
+  --midnight-accent-strong: #b9ccff;
+  --midnight-accent-faint: #1b2440;
+  --midnight-border: #263049;
+  --midnight-border-strong: #33406a;
+  --midnight-border-faint: #1f2840;
+}
+.theme-midnight { font-family: Inter, system-ui, sans-serif; }
+.theme-midnight .main-area { background: radial-gradient(circle at 50% 45%, #141b2e 0, #0e1320 70%); }
+.theme-midnight .detail-panel { background: #11172a; border-left: 1px solid #1f2840; }
+
+/* Hexes: coloured rim, dark fill */
+.theme-midnight .compact-hex { fill: #18203a; stroke: #3a4566; stroke-width: 2.5; }
+.theme-midnight .compact.is-orchestrator .compact-hex { stroke: var(--hx-system); stroke-width: 3; }
+.theme-midnight .compact.is-external .compact-hex { fill: #121828; stroke: #4a5677; }
+.theme-midnight .compact.is-neighbor .compact-hex { fill: #151c30; }
+.theme-midnight .compact:hover .compact-hex { stroke: #8fb0ff; filter: brightness(1.18); }
+.theme-midnight .compact-summary { fill: #93a0bf; opacity: 1; }
+.theme-midnight .system-hex { fill: #161d31; stroke: #7f9cf5; stroke-width: 4; }
+.theme-midnight .system.is-selected .system-hex { stroke: #b9ccff; }
+.theme-midnight .system-name { font-size: 22px; font-weight: 700; }
+.theme-midnight .system-tag { fill: #8a96b3; opacity: 1; font-size: 13px; }
+.theme-midnight .cell { stroke: none; }
+.theme-midnight .cell-empty { fill: rgba(255, 255, 255, 0.035); }
+.theme-midnight .cell-data, .theme-midnight .cell-enum, .theme-midnight .cell-scalar { fill: color-mix(in srgb, var(--hx-data) 78%, #161d31); }
+.theme-midnight .cell-method { fill: color-mix(in srgb, var(--hx-method) 78%, #161d31); }
+.theme-midnight .cell-event, .theme-midnight .cell-async-event { fill: color-mix(in srgb, var(--hx-event) 78%, #161d31); }
+.theme-midnight .cell-signal, .theme-midnight .cell-derived { fill: color-mix(in srgb, var(--hx-signal) 78%, #161d31); }
+.theme-midnight .cell-runner { fill: color-mix(in srgb, var(--hx-runner) 78%, #161d31); }
+.theme-midnight .cell-system { fill: color-mix(in srgb, var(--hx-system) 45%, #161d31); }
+.theme-midnight .cell-group:hover .cell { filter: brightness(1.2); }
+.theme-midnight .cell-group.is-selected .cell { filter: brightness(1.35); stroke: #e6ebf5; stroke-width: 2; }
+.theme-midnight .actor-circle { fill: #151c2e; stroke: #4a5677; }
+.theme-midnight .actor-glyph { stroke: #9aa6c4; opacity: 1; }
+
+/* Edges */
+.theme-midnight .edge { stroke: #56658f; }
+.theme-midnight .edge-arrow { fill: #7d8bb3; }
+.theme-midnight .edge-event { stroke: #a070e0; stroke-dasharray: 6 6; }
+.theme-midnight .edge-actor { stroke-dasharray: 2 6; }
+.theme-midnight .edge.is-related { stroke: #8fb0ff; }
+.theme-midnight .edge-event.is-related { stroke: #a070e0; }
+
+/* Overlays */
+.theme-midnight .hex-breadcrumb { background: #121829; border-color: #222b44; border-radius: 12px; }
+.theme-midnight .hex-breadcrumb button { color: #c9d3ea; min-height: 32px; }
+.theme-midnight .hex-breadcrumb button:hover { background: #1c2438; }
+.theme-midnight .hex-breadcrumb .crumb-up { color: #8fb0ff; }
+.theme-midnight .crumb-sep { color: #4a5677; opacity: 1; }
+.theme-midnight .hex-tooltip { background: #0b0f1a; border: 1px solid #33406a; color: #e6ebf5; }
+.theme-midnight .hex-zoom { background: transparent; border: none; gap: 6px; }
+.theme-midnight .hex-zoom button { background: #141b2e; border: 1px solid #2a3452; color: #dfe6f7; border-radius: 8px; min-width: 36px; height: 32px; }
+.theme-midnight .hex-zoom span { color: #9aa6c4; opacity: 1; }
+.theme-midnight .hex-hint, .theme-midnight .hex-legend { color: #9aa6c4; opacity: 1; }
+.theme-midnight .flow-tabs button { border-radius: 99px; background: #141b2e; color: #c9d3ea; border-color: #2a3452; }
+.theme-midnight .flow-tabs button.is-active { background: #8fb0ff; color: #0e1320; font-weight: 600; border-color: #8fb0ff; }
+
+/* Diagrams, as in the design's flow level */
+.theme-midnight .flow-node rect, .theme-midnight .flow-node path, .theme-midnight .flow-node line { fill: #1b2440; stroke: #2c3757; }
+.theme-midnight .flow-start rect { fill: #18203a; stroke: #8fb0ff; stroke-width: 2; }
+.theme-midnight .flow-call rect, .theme-midnight .flow-call line { fill: #16223f; stroke: #4f8fe8; stroke-width: 2; }
+.theme-midnight .flow-emit path { fill: #24193d; stroke: #a070e0; stroke-width: 2; }
+.theme-midnight .flow-fail rect { fill: #3a1820; stroke: #e5484d; stroke-width: 2; }
+.theme-midnight .flow-return rect { fill: #15302a; stroke: #3fb68b; stroke-width: 2; }
+.theme-midnight .flow-link { stroke: #7d8bb3; }
+.theme-midnight .lifeline rect { fill: #1b2440; stroke: #3a4566; }
+.theme-midnight .lifeline line { stroke: #2c3757; stroke-dasharray: 4 6; }
+.theme-midnight .fan-node rect { fill: #16223f; stroke: #4f8fe8; stroke-width: 2; }
+.theme-midnight .fan-event path { fill: #3b2a63; stroke: none; }
+.theme-midnight .type-table th, .theme-midnight .type-table td { border-bottom-color: #263049; }
+
+/* ─── View | Edit ─────────────────────────────────────────── */
+.brand { display: inline-flex; align-items: center; gap: 8px; }
+.theme-midnight .brand svg { color: #8fb0ff; }
+.mode-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--on-material) 16%, transparent); }
+.mode-switch button { font: inherit; font-size: 13px; padding: 6px 16px; border-radius: 99px; border: none; cursor: pointer; background: transparent; color: var(--on-material); }
+.mode-switch button.is-active { background: var(--action); color: var(--on-action, #fff); font-weight: 600; }
+.theme-midnight .mode-switch { border-color: #263049; }
+.theme-midnight .mode-switch button { color: #c9d3ea; }
+.theme-midnight .mode-switch button.is-active { background: #8fb0ff; color: #0e1320; }
+
+.edit-area { position: relative; flex: 1; width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.edit-body { flex: 1; min-height: 0; display: flex; gap: 0; padding: 12px; }
+.edit-files { width: 220px; flex: none; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.edit-files-heading { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.6; padding: 4px 8px; }
+.edit-file { text-align: left; font: inherit; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--on-material); cursor: pointer; }
+.edit-file:hover { background: color-mix(in srgb, var(--on-material) 7%, transparent); }
+.edit-file.is-active { border-color: color-mix(in srgb, var(--action) 60%, transparent); background: color-mix(in srgb, var(--action) 12%, transparent); }
+.edit-file-name { font-family: var(--hx-mono); font-size: 13px; font-weight: 600; }
+.edit-file-systems { font-size: 12px; opacity: 0.65; }
+.edit-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--on-material) 14%, transparent); }
+.edit-title { display: flex; align-items: baseline; gap: 12px; padding: 8px 12px; font-family: var(--hx-mono); font-size: 13px; border-bottom: 1px solid color-mix(in srgb, var(--on-material) 12%, transparent); }
+.edit-scope-note { font-family: inherit; font-size: 12px; opacity: 0.55; font-style: italic; }
+.edit-main .spec-editor { flex: 1; min-height: 0; }
+.theme-midnight .edit-main { border-color: #222b44; background: #0c1120; }
+.theme-midnight .edit-title { border-bottom-color: #222b44; color: #dfe6f7; }
+.theme-midnight .edit-file.is-active { border-color: #3a4a7a; background: #1b2440; }
+
+/* Details pane: rounded on the side facing the map. */
+/* Details pane: a floating card with space around it, like the file browser. */
+.detail-panel { margin: 12px 12px 12px 0; height: calc(100% - 24px); box-sizing: border-box; border-radius: 10px; overflow: hidden; }
+.theme-midnight .detail-panel { background: #11172a; border: 1px solid #222b44; }
+
+/* Header: one fixed height, whether the trail is "All systems" or a deep path. */
+.app-header { min-height: 60px; padding-block: 10px; box-sizing: border-box; display: flex; align-items: center; }
+.app-header .hex-breadcrumb { height: 38px; box-sizing: border-box; flex-wrap: nowrap; overflow: hidden; padding: 3px 6px; }
+.app-header .hex-breadcrumb button, .app-header .hex-breadcrumb .crumb.is-current { min-height: 0; height: 30px; display: inline-flex; align-items: center; padding: 0 10px; white-space: nowrap; }
+.theme-midnight .app-header .hex-breadcrumb button { min-height: 0; }
+.app-header .mode-switch { height: 38px; box-sizing: border-box; align-items: center; }
+
+/* ─── File browser (Edit mode) ─────────────────────────────── */
+.file-browser { flex: none; display: flex; flex-direction: column; min-height: 0; border-radius: 10px; border: 1px solid #222b44; background: #11172a; overflow: hidden; }
+.file-browser-bar { display: flex; align-items: center; gap: 4px; padding: 6px; border-bottom: 1px solid #222b44; }
+.file-browser-bar button { font: inherit; font-size: 12px; border: 1px solid #2a3452; background: #141b2e; color: #dfe6f7; border-radius: 7px; padding: 5px 8px; cursor: pointer; white-space: nowrap; }
+.file-browser-bar button:hover { border-color: #3a4a7a; }
+.file-browser-bar .file-browser-root { flex: 1; text-align: left; border-color: transparent; background: none; text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; color: #8a96b3; }
+.file-browser-bar .file-browser-root.is-target { color: #8fb0ff; }
+.file-tree { flex: 1; overflow: auto; padding: 6px 4px; }
+.tree-row { width: 100%; display: flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; text-align: left; background: none; border: 1px solid transparent; border-radius: 7px; color: #c9d3ea; padding: 5px 8px; cursor: pointer; }
+.tree-row:hover { background: #161d31; }
+.tree-row.is-active { background: #1b2440; border-color: #3a4a7a; color: #fff; }
+.tree-folder.is-target { color: #8fb0ff; }
+.tree-caret { width: 10px; font-size: 10px; color: #6b7799; }
+.tree-icon { font-size: 12px; color: #8a96b3; }
+.tree-icon.is-hex { color: #7f9cf5; }
+.tree-name { font-family: var(--hx-mono); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-error { color: #e5484d; font-size: 10px; }
+.tree-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 8px; }
+.tree-draft input { flex: 1; min-width: 0; font: inherit; font-family: var(--hx-mono); font-size: 13px; background: #0c1120; color: #e6ebf5; border: 1px solid #8fb0ff; border-radius: 6px; padding: 4px 6px; outline: none; }
+.tree-draft-error { width: 100%; font-size: 11.5px; color: #ff8a8f; padding-left: 18px; }
+/* In Edit mode the file-browser handle is the 12px gutter itself. */
+.edit-body .splitter { flex-basis: 12px; margin: 0; }
+.edit-body .splitter::after { left: 5px; }
+
+/* Diagrams zoom and pan like the map. */
+.flow-stage { padding: 0; display: block; position: relative; overflow: hidden; }
+.zoom-pan { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.zoom-pan:active { cursor: grabbing; }
+.zoom-pan-content { position: absolute; left: 0; top: 0; transform-origin: 0 0; width: max-content; }
+.zoom-pan-content svg { display: block; }
+
+/* Diagrams laid out by ELK: larger type, quieter lines. */
+.diagram-loading { padding: 40px; color: #8a96b3; }
+.diagram.behavior .flow-title { font-size: 14px; font-weight: 500; }
+.diagram.behavior .flow-sub { font-size: 12px !important; font-style: normal; opacity: 0.65; }
+.flow-call .flow-title { font-family: var(--hx-mono); font-size: 13px !important; }
+.flow-loop rect { fill: rgba(143, 176, 255, 0.035); stroke: #33406a; stroke-dasharray: 5 5; }
+.flow-loop-label { font-size: 12.5px !important; fill: #8fb0ff !important; font-weight: 600; }
+.flow-end rect { fill: #141b2e; stroke: #3a4669; }
+.flow-end text { font-size: 12px; fill: #8a96b3 !important; }
+.flow-branch { font-size: 11.5px !important; font-weight: 700; opacity: 1 !important; letter-spacing: 0.04em; paint-order: stroke; stroke: #0e1320; stroke-width: 5px; stroke-linejoin: round; }
+.flow-branch.is-yes { fill: #3fb68b !important; }
+.flow-branch.is-no { fill: #e0607e !important; }
+.theme-midnight .flow-if { fill: #2a2416; stroke: #d9a441; }
+.sm-label { font-size: 12.5px; font-family: var(--hx-mono); paint-order: stroke; stroke: #0e1320; stroke-width: 5px; stroke-linejoin: round; }
+.sm-label .sm-guard { font-size: 11.5px; fill: #8a96b3; }
+.sm-transition path { stroke: #7d8bb3; stroke-width: 1.6; }
+.sm-state text { font-size: 14px; font-weight: 500; }
+.sm-initial circle { fill: #e6ebf5; }
+.diagram.sequence text { font-size: 13px; }
+.diagram.sequence .seq-msg text { font-size: 12.5px; }
+.diagram.sequence .lifeline line { stroke-dasharray: 3 5; opacity: 0.6; }
+
+/* Outbound ports of the orchestrator, seen from inside a child: open interface sockets. */
+.port-stub { cursor: pointer; }
+.port-stub-shape { fill: rgba(232, 146, 74, 0.08); stroke: #e8924a; stroke-width: 1.6; stroke-dasharray: 6 4; }
+.port-stub:hover .port-stub-shape, .port-stub.is-selected .port-stub-shape { fill: rgba(232, 146, 74, 0.18); stroke-dasharray: none; }
+.port-stub-name { fill: #f2b07a; font-size: 14px; font-weight: 600; font-family: var(--hx-mono); }
+.port-stub-owner { fill: #8a96b3; font-size: 11px; }
+
+/* Data model (entity–relationship) diagrams. */
+.dm-box { fill: #141b2e; stroke: #d9a441; stroke-width: 1.6; }
+.dm-enum .dm-box { stroke: #e0607e; }
+.dm-entity.is-outside .dm-box { fill: #10162a; stroke-dasharray: 5 4; opacity: 0.85; }
+.dm-entity.is-outside text { opacity: 0.7; }
+.dm-entity.is-link { cursor: pointer; }
+.dm-entity.is-link:hover .dm-box { stroke-width: 2.4; filter: brightness(1.15); }
+.dm-rule { stroke: #2c3757; }
+.dm-title { font-size: 14px; font-weight: 600; fill: #e6ebf5; }
+.dm-kind { fill: #d9a441; font-family: var(--hx-mono); font-size: 12px; }
+.dm-enum .dm-kind { fill: #e0607e; }
+.dm-owner { fill: #8a96b3; font-weight: 400; font-size: 12px; }
+.dm-field { font-family: var(--hx-mono); font-size: 12.5px; fill: #c9d3ea; }
+.dm-type { fill: #8fb0ff; }
+.dm-key { fill: #d9a441; }
+.dm-relation path { fill: none; stroke: #7d8bb3; stroke-width: 1.6; }
+.dm-relation.is-ref path { stroke-dasharray: 6 4; stroke: #6aa5d8; }
+.dm-crow { fill: none; stroke: #7d8bb3; stroke-width: 1.4; }
+.dm-card { font-size: 11.5px; font-weight: 600; fill: #c9d3ea; paint-order: stroke; stroke: #0e1320; stroke-width: 5px; stroke-linejoin: round; }
+.field-key { margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700; color: #0e1320; background: #d9a441; vertical-align: 1px; }
+.ref-mark { color: #6aa5d8; font-style: italic; }

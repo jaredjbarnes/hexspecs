@@ -1,0 +1,63 @@
+# ─── Hexspec: systems, ports, data, methods, emissions ──────
+import { ws, identifier, qualified-name, prose, comma, name-list, type, colon, field-block, open-brace, close-brace } from "common.cpat"
+
+description = ws + prose
+
+# ─── Data & enums ───────────────────────────────────────────
+data        = "data" + ws + identifier + description? + ws? + field-block
+enum-sep    = comma | ws
+enum-value  = identifier + description?
+enum-values = (enum-value, enum-sep trim)+
+enum        = "enum" + ws + identifier + description? + ws? + open-brace + ws? + enum-values + ws? + close-brace
+
+scalar      = "scalar" + ws + identifier + description?
+
+# ─── Methods & contracts ────────────────────────────────────
+param       = identifier + colon + type
+params      = "(" + ws? + (param, comma trim)* + ws? + ")"
+returns     = ws? + "->" + ws? + type
+requires    = "requires" + ws + prose
+ensures     = "ensures" + ws + prose
+emits       = "emits" + ws + name-list
+fails       = "fails" + ws + name-list
+schedule    = "schedule" + ws + prose
+trigger     = "on" + ws + (schedule | qualified-name)
+method-clause  = requires | ensures | emits | fails | trigger
+method-clauses = (ws + method-clause)+
+method      = "method" + ws + identifier + ws? + params + returns? + description? + method-clauses?
+
+# ─── Ports ──────────────────────────────────────────────────
+direction    = "inbound" | "outbound"
+publishes    = "publishes" + ws + name-list
+subscribes   = "subscribes" + ws + name-list
+port-clause  = publishes | subscribes
+port-clauses = (ws + port-clause)+
+port-methods = (method, ws trim)+
+port-body    = ws? + open-brace + ws? + port-methods? + ws? + close-brace
+port         = "port" + ws + direction + ws + identifier + description? + port-clauses? + port-body?
+
+# ─── Emissions (map 1:1 onto @j13b/state primitives) ────────
+signal      = "signal" + ws + identifier + colon + type + description?
+derived     = "derived" + ws + identifier + colon + type + ws + "from" + ws + name-list + description?
+payload     = ws? + field-block
+event       = "event" + ws + identifier + description? + payload?
+strategy    = "sequential" | "parallel"
+async-event = "async" + ws + "event" + ws + identifier + (ws + strategy)? + description? + payload?
+runner      = "runner" + ws + identifier + colon + type + description? + (ws + trigger)?
+
+# ─── System ─────────────────────────────────────────────────
+# A system may nest systems (it becomes their orchestrator) and wire them with connect.
+system-member  = data | enum | scalar | port | signal | derived | async-event | event | runner | method | system | connect
+system-members = (system-member, ws trim)+
+external       = "external" + ws
+system         = external? + "system" + ws + identifier + description? + ws? + open-brace + ws? + system-members? + ws? + close-brace
+
+# ─── Topology ───────────────────────────────────────────────
+connect-arrow = "->" | "~>"
+connect       = "connect" + ws + qualified-name + ws? + connect-arrow + ws? + qualified-name + description?
+actor         = "actor" + ws + identifier + description?
+
+# ─── Imports (share data and systems across files) ──────────
+import-name  = qualified-name + (ws + "as" + ws + identifier)?
+import-names = (import-name, comma trim)+
+import-stmt  = "import" + ws + open-brace + ws? + import-names + ws? + close-brace + ws + "from" + ws + prose

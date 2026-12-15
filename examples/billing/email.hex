@@ -1,0 +1,13 @@
+# Email: sends receipts when Billing says so.
+
+import { EmailAddress } from "./shared.hex"
+import { Billing } from "./billing.hex"
+
+system Email "Sends transactional email" {
+  port inbound Inbox subscribes Billing.InvoiceIssued, Billing.InvoicePaid
+
+  method sendReceipt(invoice: Billing.Invoice) on Billing.InvoicePaid
+    ensures "customer receives a receipt within 1 minute"
+
+  event EmailSent { to: EmailAddress }
+}

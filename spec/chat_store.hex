@@ -1,0 +1,12 @@
+# Persistence the host provides (InMemoryChatStore ships for tests).
+
+import { ChatId, ChatSnapshot } from "./shared.hex"
+
+external system ChatStore "Saves and loads chat snapshots" {
+  port inbound Snapshots {
+    method save(id: ChatId, snapshot: ChatSnapshot)
+    method load(id: ChatId) -> ChatSnapshot?
+    method delete(id: ChatId) -> Boolean
+    method list() -> list<ChatId>
+  }
+}

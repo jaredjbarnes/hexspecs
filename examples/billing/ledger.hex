@@ -1,0 +1,21 @@
+# Ledger: records money movements.
+
+import { InvoiceId, Money } from "./shared.hex"
+import { Billing } from "./billing.hex"
+
+system Ledger "Double-entry record of money movements" {
+  data Entry {
+    invoice: InvoiceId
+    amount: Money
+    postedAt: Timestamp
+  }
+
+  port inbound Postings subscribes Billing.InvoicePaid
+
+  method postPayment(invoice: Billing.Invoice) -> Entry on Billing.InvoicePaid
+    ensures "ledger balances after every posting"
+    emits EntryPosted
+
+  signal balance: Money "running balance across all accounts"
+  event EntryPosted { entry: Entry }
+}

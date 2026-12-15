@@ -1,0 +1,15 @@
+# ─── Hexspec: state machines ────────────────────────────────
+import { ws, identifier, qualified-name, prose, name-list, open-brace, close-brace } from "common.cpat"
+
+description   = ws + prose
+initial       = "initial" + ws + identifier
+final         = "final" + ws + name-list
+state         = "state" + ws + identifier + description?
+on-clause     = ws + "on" + ws + qualified-name
+when-clause   = ws + "when" + ws + prose
+do-clause     = ws + "do" + ws + name-list
+transition    = identifier + ws? + "->" + ws? + identifier + on-clause? + when-clause? + do-clause?
+machine-stmt  = initial | final | state | transition
+machine-stmts = (machine-stmt, ws trim)+
+for-clause    = ws + "for" + ws + qualified-name
+machine       = "machine" + ws + identifier + for-clause? + description? + ws? + open-brace + ws? + machine-stmts? + ws? + close-brace

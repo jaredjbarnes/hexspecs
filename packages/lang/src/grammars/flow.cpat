@@ -1,0 +1,33 @@
+# ─── Hexspec: sequences and method behaviors ────────────────
+import { ws, identifier, qualified-name, prose, name-list, type, open-brace, close-brace } from "common.cpat"
+
+description = ws + prose
+
+# ─── Sequence diagrams ──────────────────────────────────────
+msg-arrow    = "-->" | "->" | "~>"
+call-args    = "(" + /[^)]*/ + ")"
+msg-target   = qualified-name + call-args?
+msg-label    = prose | type
+message      = qualified-name + ws? + msg-arrow + ws? + msg-target + (ws? + ":" + ws? + msg-label)?
+note         = "note" + ws + prose
+else-branch  = ws? + "else" + description? + ws? + seq-block
+alt          = "alt" + ws + prose + ws? + seq-block + (else-branch)*
+loop         = "loop" + ws + prose + ws? + seq-block
+seq-stmt     = alt | loop | note | message
+seq-stmts    = (seq-stmt, ws trim)+
+seq-block    = open-brace + ws? + seq-stmts? + ws? + close-brace
+sequence     = "sequence" + ws + prose + ws? + seq-block
+
+# ─── Behaviors (prose flowcharts of one method) ─────────────
+step         = "step" + ws + prose
+call         = "call" + ws + qualified-name + description?
+emit         = "emit" + ws + qualified-name + description?
+fail         = "fail" + ws + qualified-name + description?
+return       = "return" + description?
+else-if      = ws? + "else" + ws? + (if | beh-block)
+if           = "if" + ws + prose + ws? + beh-block + else-if?
+each         = "each" + ws + prose + ws? + beh-block
+beh-stmt     = if | each | step | call | emit | fail | return
+beh-stmts    = (beh-stmt, ws trim)+
+beh-block    = open-brace + ws? + beh-stmts? + ws? + close-brace
+behavior     = "behavior" + ws + qualified-name + description? + ws? + beh-block

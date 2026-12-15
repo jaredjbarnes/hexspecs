@@ -1,0 +1,589 @@
+# @j13b/agent-harness: Agent → Chat → Shell → Tools / FileStore.
+# Each layer is an orchestrator that owns the next one; outside code only
+# touches the outer ports. Drill in to see each layer's own contracts.
+
+import { ChatId, Instructions, ProposedNode, TranscriptNode, LlmUsage, LlmRequest, LlmResponse, CompactRequest, CompactResponse, ShellValue, RegisteredTool, ChatMeta, ChatSnapshot, MessageParams, MessageChainEntry } from "./shared.hex"
+import { LlmProvider } from "./llm_provider.hex"
+import { ChatStore } from "./chat_store.hex"
+import { Web } from "./web.hex"
+
+actor User "A person talking to the agent"
+actor Host "Application code embedding the harness"
+
+system Agent "Lifecycle, skills and persistence for one agent's chats" {
+  data Skill "A bundle of tools, instructions and model preference, added or removed at runtime" {
+    key id: Text
+    instructions: list<Instructions>?
+    tools: list<RegisteredTool>?
+    modelPreference: list<Text>?
+  }
+
+  port inbound Api "What host code calls on the agent" {
+    method startChat() -> ChatId
+      ensures "agent and skill tools are registered before onChatStart fires"
+      ensures "the chat joins activeChats after onChatStart"
+      emits ChatStarted
+    method resumeChat(id: ChatId) -> ChatId
+      requires "a chatStore is configured"
+      ensures "subchats and compaction archives are rebuilt from the snapshot"
+      emits ChatResumed
+      fails NoChatStore, ChatNotFound
+    method saveChat(chat: ChatId)
+      requires "a chatStore is configured"
+      fails NoChatStore
+    method suspendChat(chat: ChatId)
+      ensures "the chat leaves activeChats after onChatSuspend"
+      emits ChatSuspended
+    method deleteChat(chat: ChatId)
+    method message(chat: ChatId, params: MessageParams, chain: list<MessageChainEntry>)
+      requires "the chain is shorter than maxMessageChainDepth (default 8)"
+      requires "this agent's id is not already in the chain"
+      ensures "subchat ids are routable too"
+      fails MessageChainTooDeep, MessageChainCycle, ChatNotFound
+    method addSkill(skill: Skill)
+      ensures "its tools and instructions reach every active chat and its subchats"
+    method removeSkill(id: Text)
+    method registerTool(tool: RegisteredTool)
+    method setName(name: Text) "Becomes 'Your name is {name}.' in composed instructions"
+    method setInstructions(instructions: list<Instructions>)
+  }
+
+  port inbound Chats "Host talks to one chat: append, approve, compact, stop" {
+    method append(chat: ChatId, type: Text, content: Text)
+    method respondToApproval(chat: ChatId, isApproved: Boolean, dontAskAgain: Boolean)
+    method compact(chat: ChatId) -> Chat.CompactResult
+    method stop(chat: ChatId)
+  }
+
+  port outbound Store "Persistence" {
+    method save(id: ChatId, snapshot: ChatSnapshot)
+    method load(id: ChatId) -> ChatSnapshot?
+    method delete(id: ChatId) -> Boolean
+  }
+
+  port outbound Llm "The LLMPort" {
+    method send(request: LlmRequest) -> LlmResponse
+    method compact(request: CompactRequest) -> CompactResponse
+  }
+
+  port outbound Net "Network for the fetch tool" {
+    method request(url: Text, verb: Text, body: Text?) -> Text
+  }
+
+  port outbound Lifecycle "Chat lifecycle for persistence and observers" publishes ChatStarted, ChatResumed, ChatSuspended
+
+  signal name: Text
+  signal instructions: list<Instructions>
+  signal skillIds: list<ref Skill>
+  signal activeChats: list<ChatId> "top-level chats only; subchats live in their parent"
+
+  async event ChatStarted sequential "After tools are registered, before the chat joins activeChats" { chat: ChatId }
+  async event ChatResumed sequential "After a snapshot is rehydrated" { chat: ChatId  snapshot: ChatSnapshot }
+  async event ChatSuspended sequential "Before the chat leaves activeChats" { chat: ChatId }
+
+  method gate(chat: ChatId) -> Void "Exclusive queue: one chat's turn runs at a time; resolves to a release"
+
+  # ─── Chat ──────────────────────────────────────────────────
+  system Chat "One conversation: append-only transcript, the agent loop, subchats, approvals and compaction" {
+    data CompactResult {
+      reduced: Integer
+      charsBefore: Integer
+      charsAfter: Integer
+    }
+    enum BranchType { explore, plan, implement, review, discuss }
+
+    port inbound Input "The chat's public surface" {
+      method append(type: Text, content: Text)
+        ensures "a User node is appended, then the loop runs until a terminal pauses it"
+      method message(params: MessageParams)
+        ensures "the whole inbound bundle is appended before the loop spawns"
+      method respondToApproval(isApproved: Boolean, dontAskAgain: Boolean)
+      method compact() -> CompactResult
+      method stop()
+      method createSubChat(type: BranchType) -> ChatId
+      method setToolSetting(tool: Text, key: Text, value: Text) "Writes the per-chat override layer; the shell's original settings are never mutated"
+    }
+
+    port outbound Llm {
+      method send(request: LlmRequest) -> LlmResponse
+      method compact(request: CompactRequest) -> CompactResponse
+    }
+
+    port outbound Net {
+      method request(url: Text, verb: Text, body: Text?) -> Text
+    }
+
+    port outbound Events "chat.events" publishes Loop.Started, Loop.Stopped, Loop.TerminalReached, Transcript.Appended, Branching.Branched
+
+    # ─── Transcript ──────────────────────────────────────────
+    system Transcript "Append-only list of nodes; the one place time is stamped" {
+      port inbound Writes {
+        method append(node: ProposedNode) -> TranscriptNode
+          ensures "timestamp is stamped here, once"
+          ensures "no node is ever removed or reordered"
+          emits Appended
+        method reduceNode(index: Integer, summary: Text, fullRef: Text)
+          requires "the node is Agent, AgentThought or AgentExecResult and not yet reduced"
+          ensures "same index, type and timestamp; smaller content; attributes.fullRef set"
+      }
+      port outbound Appends publishes Appended
+
+      signal nodes: list<TranscriptNode> "the live generation the LLM sees"
+      signal generations: list<list<TranscriptNode>> "frozen pre-reduction transcripts, oldest first"
+
+      event Appended "Every append, LLM-hidden types included; dispatched, errors swallowed" { node: TranscriptNode }
+    }
+
+    # ─── Loop ────────────────────────────────────────────────
+    system Loop "The agent loop: send, append one node at a time, run tool calls, pause on a terminal" {
+      data LoopStatus {
+        phase: LoopPhase
+        iterations: Integer
+      }
+      enum LoopPhase { idle, running, paused, askingToContinue, stopped }
+
+      port inbound Turns {
+        method append(type: Text, content: Text)
+          ensures "one node is appended, then the loop spawns"
+        method message(params: MessageParams)
+          ensures "Subject, From, FromChatId (when chatId is given), To and Message land before the loop spawns"
+        method stop()
+          ensures "the loop exits at the next iteration boundary"
+      }
+      port outbound Model {
+        method send(request: LlmRequest) -> LlmResponse
+      }
+      port outbound Commands {
+        method exec(script: Text) -> ShellValue
+      }
+      port outbound Nodes {
+        method append(node: ProposedNode) -> TranscriptNode
+      }
+      port outbound Usage {
+        method addUsage(usage: LlmUsage)
+      }
+      port outbound Backstop {
+        method compactDirect() -> CompactResult
+      }
+
+      method run() "One activation: turns until a terminal pauses the loop"
+        ensures "a turn that ran a tool call never stops the loop, even if it also said Agent"
+        emits Started, Stopped, TerminalReached
+
+      signal status: LoopStatus
+
+      async event Started sequential "First triggering append or message; once per chat, not on restore" { chat: ChatId }
+      async event Stopped sequential "The loop paused: terminal, iteration limit, hard stop or stop()" { chat: ChatId }
+      async event TerminalReached sequential "Agent, AgentNoResponse or AgentContinueOrStop appended; dispatched" { chat: ChatId  node: TranscriptNode }
+    }
+
+    # ─── State ───────────────────────────────────────────────
+    system State "Chat metadata and token accounting; mutable and never shown to the LLM" {
+      port inbound Meta {
+        method setMeta(title: Text, summary: Text)
+        method addUsage(usage: LlmUsage)
+          ensures "usedTokens only grows; lastInputTokens tracks the latest send"
+      }
+      signal meta: ChatMeta
+      signal tags: list<Text>
+      signal usedTokens: Integer
+      signal lastInputTokens: Integer "drives the compaction nudge"
+    }
+
+    # ─── Approvals ───────────────────────────────────────────
+    system Approvals "Human-in-the-loop for tools whose settings say needsApproval" {
+      data ApprovalRequest {
+        tool: ref RegisteredTool
+        args: Text "JSON"
+        stdin: Text
+        commandLine: Text
+      }
+      data PendingApproval {
+        request: ApprovalRequest
+        status: ApprovalStatus
+      }
+      enum ApprovalStatus { pending, granted, denied }
+
+      port inbound Requests "The shell's approval handler" {
+        method approve(request: ApprovalRequest) -> Boolean
+          ensures "ApprovalRequested is appended and needsApproval is set before waiting"
+          ensures "waits until respondToApproval; there is no timeout"
+      }
+      port inbound Decisions {
+        method respondToApproval(isApproved: Boolean, dontAskAgain: Boolean)
+          ensures "ApprovalGranted or ApprovalDenied is appended"
+          ensures "dontAskAgain on approve sets needsApproval=false for that tool for this chat"
+      }
+      port outbound Audit "Approval nodes are LLM-hidden" {
+        method append(node: ProposedNode) -> TranscriptNode
+      }
+
+      signal needsApproval: ApprovalRequest? "UIs render the pending request from this"
+    }
+
+    # ─── Compactor ───────────────────────────────────────────
+    system Compactor "Per-node reduction: summarize in place, archive the original to the file store" {
+      port inbound Requests {
+        method compact() -> CompactResult
+          ensures "an empty eligible set is a no-op: no port call, no writes"
+          ensures "nodes are reduced, never removed"
+        method compactDirect() -> CompactResult "Same effect, used from inside the loop to avoid re-entering the runner"
+      }
+      port outbound Summaries {
+        method compact(request: CompactRequest) -> CompactResponse
+      }
+      port outbound Reduce {
+        method reduceNode(index: Integer, summary: Text, fullRef: Text)
+      }
+      port outbound Archive "Writes originals to /chat/<chatId>/<index>" {
+        method mkdir(path: Text)
+        method write(path: Text, content: Text)
+      }
+      port outbound Usage {
+        method addUsage(usage: LlmUsage)
+      }
+
+      method eligible() -> list<Integer> "Agent, AgentThought and AgentExecResult not yet reduced, except results of the last 5 tool calls"
+    }
+
+    # ─── Branching ───────────────────────────────────────────
+    system Branching "Subchats: the same agent at full power, in a fresh context" {
+      data BranchProfile "Mutable: onBranch subscribers patch it before the child exists" {
+        instructions: list<Instructions>
+      }
+      port inbound Spawn {
+        method createSubChat(type: BranchType) -> ChatId
+          requires "depth is below maxDelegationDepth"
+          ensures "the child inherits every tool, a snapshot of settings overrides and compactNudgeAtTokens"
+          emits Branched
+        method branch(type: BranchType?, task: Text, continueId: ChatId?) -> Text "The branch tool: start or continue a subchat"
+          ensures "the parent sees only the child's final-turn terminal nodes"
+      }
+      method collectTerminal(child: ChatId) -> Text "Walk back from the end; stop at AgentExec, AgentExecResult, User or Message"
+      async event Branched sequential "Before the child is constructed; subscribers see each other's patches" { type: BranchType  profile: BranchProfile }
+    }
+
+    # ─── Shell ───────────────────────────────────────────────
+    system Shell "A bash-like interpreter the LLM drives; it never talks to the LLM itself" {
+      port inbound Exec {
+        method exec(script: Text) -> ShellValue
+          ensures "success is the last statement's, like $?"
+        method registerTool(tool: RegisteredTool)
+        method getInstructions() -> Text "What the chat puts in the system prompt"
+        method getHelpText() -> Text
+        method setUseMockHandlers(on: Boolean)
+      }
+      port inbound Files {
+        method mkdir(path: Text)
+        method write(path: Text, content: Text)
+      }
+      port outbound Approval {
+        method approve(request: Approvals.ApprovalRequest) -> Boolean
+      }
+      port outbound ChatTools "branch, compact and chat-info call back into their chat" {
+        method branch(type: BranchType?, task: Text, continueId: ChatId?) -> Text
+        method compactDirect() -> CompactResult
+        method setMeta(title: Text, summary: Text)
+      }
+      port outbound Net {
+        method request(url: Text, verb: Text, body: Text?) -> Text
+      }
+
+      # ─── Interpreter ───────────────────────────────────────
+      system Interpreter "cpat grammar → AST → visitors; pipes, redirects, loops, expansions" {
+        data CommandResult "Passed between visitors" {
+          stdout: Text
+          stderr: Text
+          success: Boolean
+          exitCode: Integer? "from return N / exit N"
+          errexitTested: Boolean? "set -e must not fire here"
+        }
+        data Frame "Per-subshell / pipeline-stage scope" {
+          vars: map<Text, Text>
+          cwd: Text
+        }
+        port inbound Run {
+          method exec(script: Text) -> ShellValue
+            ensures "heredocs are rewritten before parsing"
+            ensures "a missing command is success=false, not a throw"
+            ensures "all loops in one exec share maxLoopIterations (default 10000); partial output is kept"
+            fails ShellError
+        }
+        port outbound Commands {
+          method invoke(name: Text, stdin: Text, args: map<Text, Text>, frame: Frame) -> CommandResult
+        }
+        port outbound Paths "Redirects and pathname expansion" {
+          method read(path: Text) -> Text
+          method write(path: Text, content: Text)
+          method append(path: Text, content: Text)
+          method glob(pattern: Text) -> list<Text>
+        }
+        signal vars: map<Text, Text> "shell.vars; subshells get a copy"
+        signal cwd: Text "survives across exec calls"
+      }
+
+      # ─── Tools ─────────────────────────────────────────────
+      system Tools "Registered commands: pure-JS unix-likes plus the chat's own tools" {
+        enum DefaultTool { base64, cat, cd, cut, date, echo, find, grep, hash, head, ls, mkdir, pwd, rm, printf, sed, sort, tail, tr, uniq, uuid, wc, test }
+        enum OptInTool { calc, fetch, jq }
+        enum ChatTool { branch, compact, chatInfo }
+
+        port inbound Registry {
+          method register(tool: RegisteredTool)
+          method instructions() -> Text
+          method helpText() -> Text
+          method setUseMockHandlers(on: Boolean) "Prefer each tool's mockHandler; the VFS is the sandbox"
+        }
+        port inbound Invoke {
+          method invoke(name: Text, stdin: Text, args: map<Text, Text>, frame: Interpreter.Frame) -> Interpreter.CommandResult
+            ensures "needsApproval tools ask first; a denial returns stderr 'Denied by user.'"
+            ensures "a handler that throws becomes success=false with the message on stderr"
+            ensures "settings are the shell's system settings merged with tools[name]"
+            emits ToolCalled
+            fails CommandNotFound
+        }
+        port outbound Approval {
+          method approve(request: Approvals.ApprovalRequest) -> Boolean
+        }
+        port outbound Files "cat, ls, find, rm, mkdir go through resolvePath first" {
+          method read(path: Text) -> Text
+          method write(path: Text, content: Text)
+          method list(path: Text) -> list<Text>
+          method glob(pattern: Text) -> list<Text>
+          method mkdir(path: Text)
+          method unlink(path: Text)
+        }
+        port outbound ChatTools {
+          method branch(type: BranchType?, task: Text, continueId: ChatId?) -> Text
+          method compactDirect() -> CompactResult
+          method setMeta(title: Text, summary: Text)
+        }
+        port outbound Net {
+          method request(url: Text, verb: Text, body: Text?) -> Text
+        }
+
+        signal registered: list<RegisteredTool>
+        async event ToolCalled sequential "Every invocation; bubbles up through chat and agent" { tool: Text  commandLine: Text }
+      }
+
+      # ─── FileStore ─────────────────────────────────────────
+      system FileStore "Pluggable VFS: in-memory, gated by ACL and AI fence, or mounted" {
+        data Actor "Whose access is checked; usually the human user" {
+          user: Text
+          roles: list<Text>
+        }
+        data FenceRule "Further limits what the AI may do on the user's behalf" {
+          paths: list<Text> "globs; ${user} is interpolated"
+          ops: list<Op>?
+          effect: FenceEffect
+        }
+        enum Op { r, w, x }
+        enum FenceEffect { deny, approve }
+        enum Backend { memory, gated, mount }
+
+        port inbound Store {
+          method read(path: Text) -> Text
+          method write(path: Text, content: Text)
+            requires "the parent folder exists"
+          method append(path: Text, content: Text)
+          method exists(path: Text) -> Boolean
+          method list(path: Text) -> list<Text>
+          method glob(pattern: Text) -> list<Text>
+          method mkdir(path: Text)
+          method unlink(path: Text)
+            requires "paths are absolute with no .. segments"
+            fails AccessDenied
+        }
+
+        signal backend: Backend
+        signal mounts: list<Text> "mount prefixes, for a MountFileStore"
+      }
+
+      connect Exec -> Interpreter.Run
+      connect Exec -> Tools.Registry
+      connect Files -> FileStore.Store
+      connect Interpreter.Commands -> Tools.Invoke
+      connect Interpreter.Paths -> FileStore.Store
+      connect Tools.Files -> FileStore.Store
+      connect Tools.Approval -> Approval
+      connect Tools.ChatTools -> ChatTools
+      connect Tools.Net -> Net
+    }
+
+    # Chat wiring
+    connect Input -> Loop.Turns
+    connect Input -> Approvals.Decisions
+    connect Input -> Compactor.Requests
+    connect Input -> Branching.Spawn
+    connect Loop.Model -> Llm
+    connect Loop.Commands -> Shell.Exec
+    connect Loop.Nodes -> Transcript.Writes
+    connect Loop.Usage -> State.Meta
+    connect Loop.Backstop -> Compactor.Requests
+    connect Approvals.Audit -> Transcript.Writes
+    connect Compactor.Summaries -> Llm
+    connect Compactor.Reduce -> Transcript.Writes
+    connect Compactor.Archive -> Shell.Files
+    connect Compactor.Usage -> State.Meta
+    connect Shell.Approval -> Approvals.Requests
+    connect Shell.ChatTools -> Branching.Spawn
+    connect Shell.ChatTools -> Compactor.Requests
+    connect Shell.ChatTools -> State.Meta
+    connect Shell.Net -> Net
+  }
+
+  # Agent wiring
+  connect Chats -> Chat.Input
+  connect Chat.Llm -> Llm
+  connect Chat.Net -> Net
+}
+
+connect Agent.Llm -> LlmProvider.Messages
+connect Agent.Store -> ChatStore.Snapshots
+connect Agent.Net -> Web.Http
+
+# ─── Flows ───────────────────────────────────────────────────
+
+sequence "A user turn with one tool call" {
+  User -> Agent.append(chat, "User", text)
+  Agent -> Chat.append("User", text)
+  Chat -> Loop.append
+  Loop -> Transcript.append(User node)
+  Loop -> LlmProvider.send(instructions, transcript, toolHelp)
+  LlmProvider --> Loop: "AgentExec: ls /notes"
+  Loop -> Transcript.append(AgentExec)
+  Loop -> Shell.exec("ls /notes")
+  Shell -> Tools.invoke(ls)
+  Tools -> FileStore.list("/notes")
+  Shell --> Loop: ShellValue
+  Loop -> Transcript.append(AgentExecResult)
+  note "a tool call ran, so the loop goes round again"
+  Loop -> LlmProvider.send
+  LlmProvider --> Loop: "Agent: here are your notes"
+  Loop -> Transcript.append(Agent)
+  Loop ~> TerminalReached
+  Loop ~> Stopped
+  Loop --> User: Agent
+}
+
+sequence "Approving a sensitive tool" {
+  Loop -> Shell.exec("fetch https://example.com")
+  Shell -> Tools.invoke(fetch)
+  Tools -> Approvals.approve(request)
+  Approvals -> Transcript.append(ApprovalRequested)
+  note "needsApproval broadcasts the request; the UI shows it"
+  alt "user approves" {
+    Host -> Agent.respondToApproval(chat, true)
+    Agent -> Approvals.respondToApproval(true)
+    Approvals -> Transcript.append(ApprovalGranted)
+    Approvals --> Tools: approved
+    Tools -> Web.request(url)
+    Tools --> Loop: "the tool output"
+  } else "user denies" {
+    Host -> Agent.respondToApproval(chat, false)
+    Agent -> Approvals.respondToApproval(false)
+    Approvals -> Transcript.append(ApprovalDenied)
+    Tools --> Loop: "success=false, Denied by user."
+  }
+}
+
+sequence "Delegating to a subchat" {
+  Loop -> Shell.exec("branch --type explore \"Understand /src\"")
+  Shell -> Branching.branch(explore, task)
+  Branching ~> Branched
+  note "onBranch subscribers patch the child's instructions in place"
+  Branching -> Chat.createSubChat(explore)
+  note "the child runs its own loop, transcript and compaction"
+  Branching -> Branching.collectTerminal(child)
+  Branching --> Loop: "only the child's final answer"
+}
+
+behavior Agent.Chat.Loop.run "How one activation of the agent loop runs" {
+  each "turn, until a terminal pauses the loop" {
+    if "iterations reached maxIterations" {
+      call Nodes.append "AgentMaxIterationsHit, then AgentContinueOrStop"
+      emit Stopped
+      return "paused; the user decides whether to continue"
+    }
+    if "projected input is over compactAutoFireAtTokens" {
+      call Backstop.compactDirect "hard backstop: the LLM is not asked"
+    }
+    call Model.send "transcript minus LLM-hidden nodes, new nodes, tool help"
+    call Usage.addUsage
+    each "node in the response, one at a time" {
+      call Nodes.append "validated on its own"
+      if "the append failed" {
+        step "drop the rest of this turn; the error is what the model sees next"
+      }
+      if "the node is AgentExec" {
+        call Commands.exec "run the command line in the shell"
+        call Nodes.append "AgentExecResult with stdout, stderr and success"
+      }
+    }
+    if "a terminal node was appended and no tool call ran" {
+      if "lastInputTokens is over compactNudgeAtTokens" {
+        call Nodes.append "CompactSuggested nudge"
+      }
+      emit Stopped
+      return "paused until the next User node or message"
+    }
+  }
+}
+
+behavior Agent.Chat.Compactor.compact "One compaction round" {
+  step "find eligible nodes"
+  if "none are eligible" { return "nothing to compact" }
+  step "push the pre-reduction transcript onto generations"
+  call Summaries.compact "ask the port for one summary per node"
+  call Archive.mkdir "/chat/<chatId>"
+  each "eligible node with its summary" {
+    call Archive.write "the original content to /chat/<chatId>/<index>"
+    call Reduce.reduceNode "summary plus the archive marker, fullRef set"
+  }
+  call Usage.addUsage "usedTokens only; lastInputTokens is untouched"
+  step "clear the new-nodes-since-last-send delta"
+  return "reduced count and chars before / after"
+}
+
+behavior Agent.Chat.Shell.Tools.invoke "Running one command" {
+  if "no tool has that name" { fail CommandNotFound "as success=false; the script continues" }
+  if "the tool's settings say needsApproval" {
+    call Approval.approve
+    if "denied" { return "success=false, stderr 'Denied by user.'" }
+  }
+  step "parse args with the tool's strict spec"
+  step "run the handler, or its mockHandler in mock mode, with the merged settings"
+  if "the handler threw" { return "success=false with the message on stderr" }
+  emit ToolCalled
+  return "stdout, stderr and success"
+}
+
+behavior Agent.message "Routing an inbound agent-to-agent message" {
+  if "the chain is already maxMessageChainDepth long" { fail MessageChainTooDeep }
+  if "this agent's id is in the chain" { fail MessageChainCycle }
+  step "find the chat among active chats and their subchats"
+  if "not found" { fail ChatNotFound }
+  call Chats.append "chat.message with the chain recorded on the Message node"
+  return "the target chat's loop runs"
+}
+
+machine LoopLifecycle for Agent.Chat.Loop.LoopStatus.phase "Where the agent loop is" {
+  initial idle
+  idle -> running on append
+  idle -> running on message
+  running -> paused on TerminalReached when "no tool call ran this turn"
+  running -> askingToContinue on run when "iterations reach maxIterations"
+  paused -> running on append
+  paused -> running on message
+  askingToContinue -> running on append when "the user says continue"
+  running -> stopped on stop
+  paused -> stopped on stop
+  final stopped
+}
+
+machine ApprovalLifecycle for Agent.Chat.Approvals.PendingApproval.status "One approval request" {
+  initial pending
+  pending -> granted on respondToApproval when "isApproved"
+  pending -> denied on respondToApproval when "not isApproved"
+  final granted, denied
+}

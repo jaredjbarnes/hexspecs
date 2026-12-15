@@ -1,0 +1,7 @@
+# The network, reached only through the opt-in fetch tool.
+
+external system Web "HTTP endpoints the fetch tool can reach" {
+  port inbound Http {
+    method request(url: Text, verb: Text, body: Text?) -> Text
+  }
+}

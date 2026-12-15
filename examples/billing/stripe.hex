@@ -1,0 +1,14 @@
+# Stripe: the card payment provider (external).
+
+import { CustomerId, Money } from "./shared.hex"
+
+external system Stripe "Card payment provider" {
+  data StripeCharge {
+    id: Text
+    status: Text "succeeded | failed"
+  }
+
+  port inbound Charges {
+    method createCharge(customer: CustomerId, amount: Money) -> StripeCharge
+  }
+}

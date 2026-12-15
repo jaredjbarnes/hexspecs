@@ -1,0 +1,14 @@
+# The model behind the LLMPort: a provider adapter (Anthropic, OpenAI, ...) or
+# a server-side harness that a thin client relays to. Same shape either way.
+
+import { LlmRequest, LlmResponse, CompactRequest, CompactResponse } from "./shared.hex"
+
+external system LlmProvider "Renders the transcript for a model and returns new nodes" {
+  port inbound Messages "The LLMPort contract" {
+    method send(request: LlmRequest) -> LlmResponse
+      ensures "returns only the response nodes, never the input"
+      ensures "provider-specific blocks (tool use, thinking) stay an encoding detail of the port"
+    method compact(request: CompactRequest) -> CompactResponse "Optional; required when compaction thresholds are set"
+      ensures "one plain summary per node; the chat adds the archive marker"
+  }
+}

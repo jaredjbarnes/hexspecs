@@ -1,0 +1,9 @@
+# ─── Hexspec: document root ─────────────────────────────────
+import { ws } from "common.cpat"
+import { system, connect, actor, data, enum, scalar, import-stmt } from "system.cpat"
+import { sequence, behavior } from "flow.cpat"
+import { machine } from "machine.cpat"
+
+top-item  = import-stmt | system | data | enum | scalar | connect | actor | sequence | behavior | machine
+top-items = (top-item, ws trim)+
+spec      = ws? + top-items? + ws?

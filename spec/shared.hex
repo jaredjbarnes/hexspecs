@@ -1,0 +1,116 @@
+# Types shared across the harness: the transcript, the LLM port payloads,
+# tool registration and persistence snapshots.
+
+scalar ChatId "A chat's id (state.meta.id); also used by branch --continue and messaging"
+
+data InstructionsSource "Where a system-prompt block came from; never sent to the LLM" {
+  kind: Text "agent | skill | branch"
+  name: Text "agent name, skill id or branch type"
+  id: Text? "finer-grained handle, e.g. skill:memory@v2"
+}
+
+data Instructions "One system-prompt block with its provenance" {
+  text: Text "what the LLM sees"
+  source: InstructionsSource
+}
+
+data ProposedNode "A node before append: producers never stamp time" {
+  type: Text "User, Agent, AgentThought, AgentExec, AgentExecResult, Message, ..."
+  content: Text
+  attributes: map<Text, Text>? "free-form; no per-type schema"
+  timestamp: Timestamp? "only set when replaying persistence"
+}
+
+data TranscriptNode "A stored node: append-only, timestamp always set" {
+  type: Text
+  content: Text
+  attributes: map<Text, Text> "fullRef marks a reduced node"
+  timestamp: Timestamp "UTC epoch ms, stamped once on append"
+}
+
+data LlmUsage {
+  inputTokens: Integer
+  outputTokens: Integer
+}
+
+data LlmRequest "What the chat sends each turn" {
+  instructions: Text "composed system prompt"
+  transcript: list<TranscriptNode> "everything so far minus LLM-hidden types"
+  newNodes: list<TranscriptNode>? "just what was added since the last send"
+  toolHelp: Text "aggregated tool instructions from the shell"
+  modelPreference: list<Text>?
+}
+
+data LlmResponse "Only the new nodes; the input is never echoed back" {
+  nodes: list<ProposedNode>
+  usage: LlmUsage?
+}
+
+data CompactRequest {
+  nodes: list<TranscriptNode> "eligible nodes only, in transcript order"
+  instructions: Text
+  modelPreference: list<Text>?
+}
+
+data CompactResponse {
+  summaries: list<Text> "one per input node, same order; a length mismatch throws"
+  usage: LlmUsage?
+}
+
+data ShellValue "What Shell.exec returns" {
+  stdout: Text
+  stderr: Text
+  success: Boolean "the last statement's success, like $?"
+}
+
+data SettingDef "Form-field metadata for one tool setting" {
+  key key: Text
+  label: Text
+  description: Text?
+  defaultValue: Text?
+  options: list<Text>? "enumerated choices"
+}
+
+data RegisteredTool "A shell command the LLM can run" {
+  key name: Text
+  help: Text "bash-style --help, fetched on demand"
+  instructions: Text "model-facing; aggregated into the system prompt"
+  timeout: Duration?
+  settingDefs: list<SettingDef>
+}
+
+data ChatMeta {
+  key id: ChatId
+  title: Text "written by chat-info"
+  summary: Text "written by chat-info"
+  createdOn: Timestamp
+  updatedOn: Timestamp
+  module: Text?
+  branchType: Text? "explore | plan | implement | review | discuss, on subchats"
+}
+
+data ChatSnapshot "Everything needed to restore a chat tree" {
+  key id: ChatId
+  meta: ChatMeta
+  tags: list<Text>
+  usedTokens: Integer
+  lastInputTokens: Integer
+  transcript: list<TranscriptNode>
+  generations: list<list<TranscriptNode>> "pre-reduction transcripts; archives are rebuilt from these"
+  children: list<ChatSnapshot> "subchats in spawn order"
+}
+
+data MessageParams "An inbound message from outside the user/agent loop" {
+  subject: Text
+  from: Text
+  message: Text
+  chatId: ref ChatMeta? "links back to the sending conversation"
+}
+
+data MessageChainEntry "One hop of an agent-to-agent message chain" {
+  agentId: Text
+  agentName: Text
+  chatId: ref ChatMeta
+  subject: Text
+  timestamp: Timestamp
+}
